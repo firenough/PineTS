@@ -217,6 +217,11 @@ export class PolylineHelper {
      * Called during streaming rollback to prevent accumulation.
      */
     rollbackFromBar(barIdx: number): void {
+        // 2026-12-03: mark rolled-back objects _deleted (see LabelHelper.rollbackFromBar)
+        // so stale var references resolve as na() and scripts re-create them on the re-run.
+        for (const pl of this._polylines) {
+            if (pl._createdAtBar >= barIdx) pl._deleted = true;
+        }
         this._polylines = this._polylines.filter((pl) => pl._createdAtBar < barIdx);
         this.syncToPlot();
     }

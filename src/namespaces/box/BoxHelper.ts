@@ -405,6 +405,11 @@ export class BoxHelper {
      * Called during streaming rollback to prevent accumulation.
      */
     rollbackFromBar(barIdx: number): void {
+        // 2026-12-03: mark rolled-back objects _deleted (see LabelHelper.rollbackFromBar)
+        // so stale var references resolve as na() and scripts re-create them on the re-run.
+        for (const b of this._boxes) {
+            if (b._createdAtBar >= barIdx) b._deleted = true;
+        }
         this._boxes = this._boxes.filter((b) => b._createdAtBar < barIdx);
         this.syncToPlot();
     }

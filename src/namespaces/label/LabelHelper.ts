@@ -337,6 +337,16 @@ export class LabelHelper {
      * Called during streaming rollback to prevent accumulation.
      */
     rollbackFromBar(barIdx: number): void {
+        // 2026-12-03: mark rolled-back objects _deleted instead of silently dropping them.
+        // Script var references to a label created on the re-run bar stay alive across the
+        // rollback; if the object just vanished from the registry, na(existing) stayed false
+        // and update-only paths (label.set_xy on the orphan) never re-registered the drawing,
+        // so any tag created on the forming bar vanished after the first streaming tick
+        // (FM HTF C1-C6 role tags). With _deleted, na() resolves the stale reference and the
+        // script re-creates the object, matching TradingView's realtime rollback semantics.
+        for (const l of this._labels) {
+            if (l._createdAtBar >= barIdx) l._deleted = true;
+        }
         this._labels = this._labels.filter((l) => l._createdAtBar < barIdx);
         this.syncToPlot();
     }

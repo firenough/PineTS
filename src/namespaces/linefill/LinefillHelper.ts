@@ -203,6 +203,11 @@ export class LinefillHelper {
      * Called during streaming rollback to prevent accumulation.
      */
     rollbackFromBar(barIdx: number): void {
+        // 2026-12-03: mark rolled-back objects _deleted (see LabelHelper.rollbackFromBar)
+        // so stale var references resolve as na() and scripts re-create them on the re-run.
+        for (const lf of this._linefills) {
+            if (lf._createdAtBar >= barIdx) lf._deleted = true;
+        }
         this._linefills = this._linefills.filter((lf) => lf._createdAtBar < barIdx);
         this.syncToPlot();
     }
