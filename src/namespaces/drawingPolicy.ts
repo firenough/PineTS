@@ -99,7 +99,16 @@ export class DrawingStore<T extends { _deleted: boolean; _createdAtBar: number }
 
     rollbackFromBar(barIdx: number): void {
         for (const item of this.active.keys()) {
-            if (item._createdAtBar >= barIdx) this.active.delete(item);
+            if (item._createdAtBar >= barIdx) {
+                // Mark the rolled-back object deleted before removing it. Live-bar
+                // re-executions (streaming mode) roll back drawings every tick while
+                // the script's `var` variables may still reference them; without the
+                // flag, na(reference) stays false and the script keeps updating an
+                // orphan instead of re-creating the drawing, so anything drawn on the
+                // forming bar (labels, lines, boxes, ...) vanishes on the next tick.
+                item._deleted = true;
+                this.active.delete(item);
+            }
         }
     }
 }
