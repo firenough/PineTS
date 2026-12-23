@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { ParsedTimeframe, timeframeBarStart } from '../timeframe';
+import { ParsedTimeframe, timeframeBarEnd, timeframeBarStart, timeframeSeconds } from '../timeframe';
 import { localTimeToUTC } from '../marketData/types';
 import { getDatePartsInTimezone } from './Time';
 import { parseSessionSpec } from './sessionSpec';
@@ -69,4 +69,28 @@ export function tradingPeriodStart(timestamp: number, tf: ParsedTimeframe, timez
     const openDay = new Date(overnight ? periodDay - DAY_MS : periodDay).toISOString().slice(0, 10);
     const hhmm = `${String(Math.floor(open / 60)).padStart(2, '0')}:${String(open % 60).padStart(2, '0')}`;
     return remember(openMemo, key, localTimeToUTC(openDay, hhmm, timezone));
+}
+
+/**
+ * Close time of the `tf` bar holding `timestamp`: the start of the next bar of that
+ * timeframe. This mirrors Pine's `time_close(timeframe)` for a higher timeframe
+ * (`time_close(timeframe) - time(timeframe)` is the bar length). Calendar periods have
+ * variable lengths (28–31 days, DST), so for D/W/M step by the nominal length and ask
+ * the period helper for the next start instead of adding a fixed number of milliseconds.
+ */
+export function tradingPeriodEnd(timestamp: number, tf: ParsedTimeframe, timezone: string, session: string | undefined): number {
+    const start = tradingPeriodStart(timestamp, tf, timezone, session);
+    if (tf.unit !== 'D' && tf.unit !== 'W' && tf.unit !== 'M') {
+        return timeframeBarEnd(start, tf);
+    }
+    // Probe in small steps: adding a whole month to Jan 1 lands in January again
+    // (Jan 31), and adding another lands in March — one would skip the Feb 1 boundary.
+    const step = (timeframeSeconds(tf) * 1000) / 8;
+    let probe = start + step;
+    for (let i = 0; i < 100; i++) {
+        const next = tradingPeriodStart(probe, tf, timezone, session);
+        if (next > start) return next;
+        probe += step;
+    }
+    return NaN;
 }

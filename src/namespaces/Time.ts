@@ -5,7 +5,7 @@ import { parseArgsForPineParams } from './utils';
 import { parseSessionSpec, isInSessionSpec } from './sessionSpec';
 import { PineRuntimeError } from '../errors/PineRuntimeError';
 import { canonicalTimeframe, parseTimeframe } from '../timeframe';
-import { tradingPeriodStart } from './tradingPeriod';
+import { tradingPeriodEnd, tradingPeriodStart } from './tradingPeriod';
 
 // Current values of the arguments; named arguments arrive as a trailing plain object
 // whose values may be series too (`time(tf, session = sessionInput)`).
@@ -187,18 +187,29 @@ export class TimeHelper {
         // Get the current bar's timestamp (with bars_back offset on the chart TF)
         const timeSeries = this.context.data[this.dataField];
         const currentTime = Series.from(timeSeries).get(barsBack);
-        if (isNaN(currentTime) || currentTime == null) return NaN;
 
         // If timeframe is empty or matches the chart timeframe, return the bar's own time
         let htfBarTime: number;
         if (!timeframe || canonicalTimeframe(timeframe) === canonicalTimeframe(this.context.timeframe)) {
+            if (isNaN(currentTime) || currentTime == null) return NaN;
             htfBarTime = currentTime;
         } else {
             const tf = parseTimeframe(timeframe);
             if (!tf) throw new PineRuntimeError(`Cannot parse resolution '${timeframe}'. - Invalid format`, 'time');
-            // Open time of the bar of `timeframe` that contains this bar
             const syminfo = this.context.pine?.syminfo;
-            htfBarTime = tradingPeriodStart(currentTime, tf, syminfo?.timezone || 'UTC', syminfo?.session);
+            if (this.dataField === 'closeTime') {
+                // time_close(tf): close of the `tf` bar that contains this chart bar.
+                // Anchor on the chart bar's OPEN, not its close: at a period boundary a
+                // bar's close equals the next period's start (e.g. the last daily bar of
+                // a month closes at the next month's start) and selects the wrong period.
+                const anchor = Series.from(this.context.data.openTime).get(barsBack);
+                if (isNaN(anchor) || anchor == null) return NaN;
+                htfBarTime = tradingPeriodEnd(anchor, tf, syminfo?.timezone || 'UTC', syminfo?.session);
+            } else {
+                if (isNaN(currentTime) || currentTime == null) return NaN;
+                // Open time of the bar of `timeframe` that contains this bar
+                htfBarTime = tradingPeriodStart(currentTime, tf, syminfo?.timezone || 'UTC', syminfo?.session);
+            }
         }
 
         // Session filtering
