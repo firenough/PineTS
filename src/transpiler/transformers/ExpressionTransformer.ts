@@ -84,6 +84,25 @@ function makeParamNameArg(scopeManager: ScopeManager, paramId: string): any {
 export function createScopedVariableReference(name: string, scopeManager: ScopeManager): any {
     const [scopedName, kind] = scopeManager.getVariable(name);
 
+    // Plain JS local not registered in scopeManager.scopes: `getVariable` falls back to
+    // `[name, 'let']` (scopedName === name, and registered user `let` vars are always
+    // prefixed like `if3_t` / `fn2_x` or context-bound). Locals of a switch-expression
+    // IIFE (`let t = …` in a returned IIFE) intentionally stay plain JS bindings —
+    // rewriting them to `$.let.<name>` reads a non-existent context property (undefined)
+    // and silently breaks drawing coordinates / method arguments. Keep the bare local
+    // identifier (callers that wrap in `$.get(t, 0)` get the scalar back from Context.get).
+    if (
+        scopedName === name &&
+        kind === 'let' &&
+        !scopeManager.isContextBound(name) &&
+        !scopeManager.isLoopVariable(name) &&
+        name !== '$$'
+    ) {
+        const id = ASTFactory.createIdentifier(name);
+        id._skipTransformation = true;
+        return id;
+    }
+
     // Check if function scoped (directly or in a nested scope within a function)
     // and not $$ itself.  Variables in nested scopes (if, else, for) inside
     // functions get names like `if4_nFibL` that don't start with `fn\d+_`,
@@ -2393,12 +2412,15 @@ function transformCallExpressionInner(node: any, scopeManager: ScopeManager, nam
         // Case 2 — Chained: $.get(X, N).field.method()
         //   callee.object is a MemberExpression (the .field access), with $.get() deeper
         const isChained = calleeObj?.type === 'MemberExpression' && hasGetCallInChain(calleeObj);
-        // Case 3 — `.delete()` on a field of a plain variable (`for e in arr` → `e.line.delete()`):
-        //   no `$.get()` in the chain, but the field can still be an un-assigned (na) drawing,
-        //   and TradingView treats `delete` on na as a no-op. Limited to `delete` because other
-        //   calls on na are runtime errors there.
-        //   The same goes for the result of a user function or method (`arr.addLabel(l).delete()`):
-        //   one that falls off its end without a value returns `na`.
+        // Case 3 — `.delete()` on an expression receiver:
+        //   TradingView treats `delete` on an `na` drawing as a no-op for ANY receiver shape:
+        //   UDT fields, plain loop vars / params (`for l in labs` → `l` is an Identifier),
+        //   array results (`arr.pop().delete()`, `arr.get(0).delete()`, where a typed-na element
+        //   is `null` or `NaN`), and user function results. `obj?.delete?.()` short-circuits
+        //   on `null`/`undefined` receivers and on `NaN`/`NAHelper` receivers (whose `.delete`
+        //   is undefined, skipped by `?.()`). Namespace-form `box.delete(id)` is left alone
+        //   because its helper already guards `if (id)`. Limited to `delete` because other
+        //   method calls on na are runtime errors there.
         const isUserCallResult =
             calleeObj?.type === 'CallExpression' &&
             calleeObj.callee?.type === 'MemberExpression' &&
@@ -2406,7 +2428,10 @@ function transformCallExpressionInner(node: any, scopeManager: ScopeManager, nam
             ['call', 'callMethod'].includes(calleeObj.callee.property?.name);
         const isFieldReceiver =
             (calleeObj?.type === 'MemberExpression' && !calleeObj.computed && calleeObj.property?.type === 'Identifier') || isUserCallResult;
-        const isFieldDelete = !node.callee.computed && node.callee.property?.name === 'delete' && isFieldReceiver;
+        const isNamespaceDelete =
+            calleeObj?.type === 'Identifier' &&
+            ['line', 'box', 'label', 'linefill', 'polyline', 'table'].includes(calleeObj.name);
+        const isMethodDelete = !node.callee.computed && node.callee.property?.name === 'delete' && !isNamespaceDelete;
         // Getters and setters of a drawing that is na (an unset UDT field, `box b = na`) return na
         // ("" for get_text) and do nothing on TradingView: the receiver goes through
         // `$.drawingOrNa`, which stands in for an na drawing.
@@ -2423,7 +2448,7 @@ function transformCallExpressionInner(node: any, scopeManager: ScopeManager, nam
             };
         }
 
-        if (isDirect || isChained || isFieldDelete) {
+        if (isDirect || isChained || isMethodDelete) {
             // Double optional chaining: obj?.method?.()
             // The node stays as a CallExpression (safe for AST walkers) but gets:
             //   1. optional: true on the CallExpression  → produces ?.()
